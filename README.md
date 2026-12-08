@@ -43,7 +43,7 @@ https://github.com/user-attachments/assets/679e921c-1a4e-4ab5-9fe7-56b227d35c1e
 | **Accuracy** | 99.94% of characters and 99.70% of whole strings correct on 2,000 validation images: [6 wrong strings](#results) |
 | **Speed** | ~22 ms median forward pass on a CPU, batch of 1 |
 | **Service** | FastAPI with streamed upload limits, decompression-bomb guard, proxy-aware rate limiting, per-file batch results, low-confidence flags |
-| **Quality** | 27 automated API tests, ruff, ESLint, TypeScript checks, `pip-audit` and `npm audit` clean, CI on every push |
+| **Quality** | 28 automated API tests, ruff, ESLint, TypeScript checks, `pip-audit` and `npm audit` clean, CI on every push |
 | **Deploy** | `docker compose up --build`, or a single non-root image for Hugging Face Spaces |
 
 ## How it works
@@ -168,7 +168,7 @@ All settings (limits, thresholds, CORS, proxy hops) are environment variables; s
 cd backend
 pip install -r requirements.txt -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
 ruff check app tests
-pytest -q          # 27 tests against the real model
+pytest -q          # 28 tests against the real model
 ```
 
 The suite covers predictions on real CAPTCHAs, malformed and hostile uploads (bombs, missing types, chunked oversize bodies), transparency and EXIF handling, batch partial failure, rate limiting (deterministic, including the pre-body `429`), proxy-header parsing, CORS and error-message hygiene.

@@ -50,9 +50,11 @@ Preprocessing and the forward pass run in `run_in_threadpool()`, so the event lo
 
 Default origins are `["http://localhost:3000"]` and `allow_credentials=False` (the API uses no cookies). Wildcard origins are never combined with credentials. The bundled single-image deployment serves the UI from the same origin and needs no CORS at all.
 
+Every response, including 413/429 rejections, carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin` (outermost middleware). `X-Frame-Options` is deliberately not set: Hugging Face Spaces shows the app inside an iframe on huggingface.co.
+
 ## 7. Dependencies
 
-`pip-audit` and `npm audit` were clean on 2026-12-08 after upgrading Pillow 12.3.0 → 13.0.0 (42 advisories), torch 2.12.1 → 2.14.1, and Next.js 16.2.10 → 16.5.1. Re-run both before each release.
+`pip-audit` and `npm audit` were clean on 2026-12-08 after upgrading Pillow 12.3.0 → 13.0.0 (42 advisories), torch 2.12.1 → 2.14.1, and Next.js 16.2.10 → 16.5.1. On 2026-12-09 `npm audit` flagged dev-only tooling (`cross-spawn`, `brace-expansion`, `browserslist`), fixed with a lockfile-only `npm audit fix`; production dependencies were unaffected. Re-run both before each release.
 
 ## 8. Startup and health
 

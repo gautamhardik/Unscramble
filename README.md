@@ -213,6 +213,7 @@ Unscramble/
 │   └── weights/                 # final_resnet18_captcha.pth (Git LFS)
 ├── frontend/                    # Next.js static web app (three.js hero, Framer Motion)
 ├── assets/                      # logo, wordmark, screenshots, demo video
+├── launch-video/                # the launch video as code (Remotion)
 ├── notebooks/                   # training + test-set prediction
 ├── docs/                        # architecture, API, hardening, audit, deployment
 ├── test_images/                 # sample CAPTCHAs

@@ -2,7 +2,7 @@
 
 REST API exposed by the Unscramble backend. Interactive Swagger documentation is auto-generated at `/docs` on any running instance.
 
-**Live instance:** [huggingface.co/spaces/Hardik-25/VisionSeq](https://huggingface.co/spaces/Hardik-25/VisionSeq)
+**Live instance:** [huggingface.co/spaces/Hardik-25/Unscramble](https://huggingface.co/spaces/Hardik-25/Unscramble)
 
 ---
 

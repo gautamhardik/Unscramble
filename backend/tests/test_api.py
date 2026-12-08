@@ -213,3 +213,17 @@ def test_limiter_evicts_idle_keys():
     for i in range(100):
         lim.is_allowed(f"ip{i}")
     assert len(lim._buckets) <= 10
+
+
+def test_security_headers_on_every_response(client, sample_png, no_refill):
+    ok = client.get(f"{API}/health")
+    too_big = client.post(f"{API}/predict", content=b"x",
+                          headers={"content-length": str(50 * 1024 * 1024)})
+    files = {"file": ("a.png", sample_png, "image/png")}
+    for _ in range(6):  # bucket holds 5; the 6th (or earlier, if the 413 used a token) is 429
+        limited = client.post(f"{API}/predict", files=files)
+    assert (ok.status_code, too_big.status_code, limited.status_code) == (200, 413, 429)
+    for r in (ok, too_big, limited):
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+        assert "x-frame-options" not in r.headers  # the HF Space embeds the app in an iframe

@@ -211,7 +211,7 @@ export default function Home() {
             <a href="#demo" className="px-3 py-1.5 rounded-md hover:text-ink hover:bg-white/[0.04] transition-colors">Demo</a>
             <a href="#how" className="hidden sm:block px-3 py-1.5 rounded-md hover:text-ink hover:bg-white/[0.04] transition-colors">How it works</a>
             <a href={DOCS_URL} target="_blank" rel="noreferrer" className="hidden md:block px-3 py-1.5 rounded-md hover:text-ink hover:bg-white/[0.04] transition-colors">API</a>
-            <a href="https://github.com/gautamhardik/VisionSeq" target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-md hover:text-ink hover:bg-white/[0.04] transition-colors flex items-center gap-1">
+            <a href="https://github.com/gautamhardik/Unscramble" target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-md hover:text-ink hover:bg-white/[0.04] transition-colors flex items-center gap-1">
               GitHub <ArrowUpRight className="w-3.5 h-3.5" />
             </a>
             <StatusChip health={health} avgLatency={avgLatency} />

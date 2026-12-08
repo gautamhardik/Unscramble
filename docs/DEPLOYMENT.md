@@ -2,7 +2,7 @@
 
 How to configure and deploy Unscramble in development and production environments.
 
-**Live reference deployment:** [huggingface.co/spaces/Hardik-25/VisionSeq](https://huggingface.co/spaces/Hardik-25/VisionSeq)
+**Live reference deployment:** [huggingface.co/spaces/Hardik-25/Unscramble](https://huggingface.co/spaces/Hardik-25/Unscramble)
 
 ---
 
@@ -88,7 +88,7 @@ Unscramble's decoupled architecture supports independent deployment of frontend 
 
 ### Reference deployment (this project)
 
-The live demo runs the full stack as a single Docker image (root `Dockerfile`) on **Hugging Face Spaces**: FastAPI serves both the API and the static frontend on port 7860, runs as a non-root user, and sets `FORWARDED_PROXY_HOPS=1` because Spaces sits behind a proxy. See [`huggingface.co/spaces/Hardik-25/VisionSeq`](https://huggingface.co/spaces/Hardik-25/VisionSeq).
+The live demo runs the full stack as a single Docker image (root `Dockerfile`) on **Hugging Face Spaces**: FastAPI serves both the API and the static frontend on port 7860, runs as a non-root user, and sets `FORWARDED_PROXY_HOPS=1` because Spaces sits behind a proxy. See [`huggingface.co/spaces/Hardik-25/Unscramble`](https://huggingface.co/spaces/Hardik-25/Unscramble).
 
 ### Alternative topologies
 

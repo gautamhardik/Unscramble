@@ -123,23 +123,6 @@ Full request/response schemas and error codes: [API.md](docs/API.md).
 
 `confidence` is the mean of the six per-position softmax maxima. Because of label smoothing, a confident, correct read usually scores **85–92%**. Below `LOW_CONFIDENCE_THRESHOLD` (default 60%) the response sets `low_confidence: true`. A blank white image, for example, scores about 15%. The model has no "not a CAPTCHA" class, so this flag is the signal that an input is outside what it was trained on.
 
-## Built for production, not just a notebook
-
-The service has been through three internal review passes ([AUDIT.md](docs/AUDIT.md)); each issue has a fix and an automated test ([HARDENING.md](docs/HARDENING.md)).
-
-| Concern | What Unscramble does |
-|---|---|
-| Huge uploads | ASGI middleware counts body bytes as they stream in and replies `413` at the limit, before the multipart parser buffers anything, including chunked uploads with no `Content-Length` |
-| Decompression bombs | Pixel count is read from the image header and capped at 4 MP **before decoding**: a 140 KB PNG declaring 12000×12000 is rejected |
-| Abuse | Token-bucket rate limit runs **before the body is read** and returns `Retry-After`. Behind proxies, `FORWARDED_PROXY_HOPS` picks the real client from `X-Forwarded-For` and ignores forgeable entries. LRU-bounded memory |
-| Odd inputs | Transparent PNGs are flattened onto white; EXIF rotation is respected; a stretched aspect ratio produces a warning instead of a silent bad read |
-| CPU contention | A semaphore caps concurrent forward passes; `TORCH_NUM_THREADS` is tunable |
-| Failures | Internal errors return `Internal error (request <id>)` while the traceback goes to the log; missing or Git-LFS-pointer weights stop startup with a clear message |
-| Browser access | Explicit CORS origins, no credentials |
-| Supply chain | Pinned dependencies; `pip-audit` and `npm audit` clean; CPU-only torch wheels; containers run as non-root |
-
-The web app is honest about the backend too: its status panel polls `/health` live, its progress indicator reflects the real request, and each uploaded file gets its own result card, including per-file errors.
-
 ## Quick start
 
 Weights and sample images are stored with [Git LFS](https://git-lfs.com/); install it before cloning (or run `git lfs pull` afterwards).

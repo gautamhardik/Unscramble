@@ -9,15 +9,15 @@
 **99.94% character accuracy · 99.70% exact-match accuracy · ~22 ms per image on a CPU**<br>
 A deep-learning OCR model, shipped as a hardened FastAPI service and a Next.js web app.
 
-[![Live Demo](https://img.shields.io/badge/demo-Hugging%20Face-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/spaces/Hardik-25/VisionSeq)
-[![CI](https://github.com/gautamhardik/VisionSeq/actions/workflows/ci.yml/badge.svg)](https://github.com/gautamhardik/VisionSeq/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/demo-Hugging%20Face-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/spaces/Hardik-25/Unscramble)
+[![CI](https://github.com/gautamhardik/Unscramble/actions/workflows/ci.yml/badge.svg)](https://github.com/gautamhardik/Unscramble/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.14-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js&logoColor=white)](https://nextjs.org/)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](docs/DEPLOYMENT.md)
 
-**[Live demo](https://huggingface.co/spaces/Hardik-25/VisionSeq)** · **[How it works](#how-it-works)** · **[API](#use-the-api)** · **[Run it locally](#quick-start)** · **[Docs](docs)**
+**[Live demo](https://huggingface.co/spaces/Hardik-25/Unscramble)** · **[How it works](#how-it-works)** · **[API](#use-the-api)** · **[Run it locally](#quick-start)** · **[Docs](docs)**
 
 <img src="assets/ui-demo.jpg" alt="Unscramble landing page: the tile wordmark and headline over a three.js scene of drifting CAPTCHA glyphs, with the four accuracy figures on coloured tiles" width="860">
 
@@ -147,8 +147,8 @@ Weights and sample images are stored with [Git LFS](https://git-lfs.com/); insta
 **Docker (recommended)**
 
 ```bash
-git clone https://github.com/gautamhardik/VisionSeq.git
-cd VisionSeq
+git clone https://github.com/gautamhardik/Unscramble.git
+cd Unscramble
 docker compose up --build
 ```
 
@@ -214,7 +214,7 @@ Unscramble is a computer-vision and ML-engineering project. Use it on CAPTCHA da
 ## Repository layout
 
 ```text
-VisionSeq/
+Unscramble/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py              # app, body-size + rate-limit middleware, static UI mount

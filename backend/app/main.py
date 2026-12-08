@@ -95,7 +95,7 @@ app = FastAPI(
     title=settings.PROJECT_NAME,
     description="REST API for 6-character CAPTCHA recognition with a ResNet-18 classifier",
     version=settings.VERSION,
-    contact={"url": "https://github.com/gautamhardik/VisionSeq"},
+    contact={"url": "https://github.com/gautamhardik/Unscramble"},
 )
 
 # Middleware order, outermost first: CORS -> rate limit -> body-size limit -> app.

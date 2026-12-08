@@ -1,6 +1,6 @@
 # System Architecture
 
-VisionSeq is built as a decoupled, service-oriented system: a Next.js frontend, a FastAPI backend, and an in-process PyTorch inference service. This document describes each component, their responsibilities, and how a request flows end-to-end.
+Unscramble is built as a decoupled, service-oriented system: a Next.js frontend, a FastAPI backend, and an in-process PyTorch inference service. This document describes each component, their responsibilities, and how a request flows end-to-end.
 
 **Live system:** [huggingface.co/spaces/Hardik-25/VisionSeq](https://huggingface.co/spaces/Hardik-25/VisionSeq)
 
@@ -32,14 +32,14 @@ graph TD
 
 ### 1. Frontend — Next.js + Tailwind CSS
 
-- **Presentation:** Responsive dashboard with glassmorphism styling, Framer Motion micro-interactions, and a live canvas preview of the uploaded image.
+- **Presentation:** Single page styled as an "OCR spec sheet": graphite surfaces, Instrument Serif + Geist + Geist Mono (self-hosted via `next/font`), hairline borders, one signal-orange accent. A three.js / React Three Fiber hero (ink-tone glyphs and particles plus a scramble-and-lock row; client-only, paused off-screen, WebGL fallback). Framer Motion handles transitions, tilt cards, count-ups and the decode effect. Built-in samples, drag-and-drop, file picker and clipboard paste. A live API status chip in the nav polls `/health`. Spec-sheet result cards include per-file batch errors. All motion respects `prefers-reduced-motion`.
 - **API integration:** Async client with support for both single and batch prediction, rendering per-character confidence breakdowns alongside the decoded sequence.
 - **Config:** Backend base URL is injected via `NEXT_PUBLIC_API_URL`, keeping the frontend environment-agnostic across local, staging, and production deployments.
 
 ### 2. Backend — FastAPI
 
 - **API surface:** JSON endpoints for single prediction, batch prediction, model metadata, and health monitoring (see [API.md](API.md)).
-- **Middleware:** A boundary-level `Content-Length` check rejects oversized uploads before the body is read, backed by a token-bucket rate limiter to protect compute resources from abuse.
+- **Middleware:** A streaming body-size limit rejects oversized uploads before the multipart parser buffers them, backed by a proxy-aware token-bucket rate limiter to protect compute resources from abuse.
 - **Threadpool scheduling:** Preprocessing and inference are wrapped in `run_in_threadpool()`, keeping the event loop free to accept and parse concurrent requests while CPU/GPU work happens on background threads.
 
 ### 3. ML Inference Service — PyTorch & ResNet-18
@@ -56,12 +56,12 @@ graph TD
 | Step | Stage | Detail |
 |---|---|---|
 | 1 | **Upload** | Client submits a distorted CAPTCHA image via `multipart/form-data`. |
-| 2 | **Defensive check** | Middleware validates request size against `Content-Length` and checks the caller's rate-limit bucket. |
-| 3 | **MIME verification** | API confirms the declared content type starts with `image/`. |
-| 4 | **Streaming read** | Image bytes are read in 64KB chunks, aborting if the stream exceeds the 5MB limit — protects against missing/spoofed `Content-Length` headers. |
-| 5 | **Structural integrity** | `PIL.Image.verify()` confirms the file is a physically valid image, not a disguised payload. |
-| 6 | **Preprocessing** (threadpool) | Grayscale conversion, resize to `100×200`, normalization, tensor conversion to `[1, 1, 100, 200]`. |
-| 7 | **Inference** (threadpool) | ResNet-18 forward pass produces raw logits of shape `[1, 6, 31]`. |
+| 2 | **Defensive check** | Middleware rejects bodies over the size limit (declared `Content-Length` or a running byte count), then the caller's rate-limit bucket is checked. |
+| 3 | **Type check** | An explicit non-image part `Content-Type` is rejected; a missing one is allowed and the bytes decide. |
+| 4 | **Per-file size** | Each file in the parsed form must be at most `MAX_FILE_SIZE_BYTES`. |
+| 5 | **Structural integrity** | `PIL.Image.verify()` confirms a valid image; the declared pixel count must be at most `MAX_IMAGE_PIXELS`. |
+| 6 | **Preprocessing** (threadpool) | Transparency flattened onto white, grayscale conversion, resize to 200×100 (W×H) with an aspect-ratio warning, scaling to [0, 1], tensor `[1, 1, 100, 200]`. |
+| 7 | **Inference** (threadpool, at most `MAX_CONCURRENT_INFERENCE` at once) | ResNet-18 forward pass produces raw logits of shape `[1, 6, 31]`. |
 | 8 | **Decoding** | Softmax per position; the argmax index at each of the 6 positions maps to a character in the 31-symbol vocabulary. |
 | 9 | **Telemetry** | Uptime and request counters are updated; structured logs capture request ID, latency, and prediction. |
 
@@ -81,5 +81,5 @@ graph TD
 
 - [API Specification](API.md) — endpoint contracts and payloads
 - [Hardening Notes](HARDENING.md) — security and reliability measures layered onto this architecture
-- [Engineering Audit](AUDIT.md) — independent review of this design
+- [Engineering Audit](AUDIT.md) — internal reviews of this design
 - [Deployment Guide](DEPLOYMENT.md) — running this architecture locally, via Docker, or in the cloud

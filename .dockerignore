@@ -1,0 +1,14 @@
+.git
+**/__pycache__
+**/*.pyc
+**/.env
+**/venv
+**/.venv
+frontend/node_modules
+frontend/.next
+frontend/out
+notebooks
+test_images
+assets
+docs
+*.md

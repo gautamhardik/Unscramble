@@ -149,8 +149,14 @@ export default function Home() {
     if (e.dataTransfer.files?.length) handleFiles(Array.from(e.dataTransfer.files));
   };
 
-  const removeFile = (idx: number) => { setFiles(files.filter((_, i) => i !== idx)); setNotice(""); };
-  const clearAll = () => { setFiles([]); setNotice(""); setStatus("idle"); setErrorMsg(""); };
+  // An empty input starts a new session, so the previous run's results go with it.
+  const clearAll = () => { setFiles([]); setCards([]); setNotice(""); setStatus("idle"); setErrorMsg(""); };
+  const removeFile = (idx: number) => {
+    const rest = files.filter((_, i) => i !== idx);
+    if (rest.length === 0) return clearAll();
+    setFiles(rest);
+    setNotice("");
+  };
 
   const handlePredict = async () => {
     if (files.length === 0) return;

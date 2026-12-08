@@ -1,145 +1,215 @@
-import subprocess
-import time
-import requests
-import sys
-import os
+import io
 
-def main():
-    print("Starting API server on port 8001...")
-    # Inject environmental variables to the child process
-    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    project_root = os.path.dirname(backend_dir)
-    test_image_path = os.path.join(project_root, "test_images", "test-10.png")
-    env = os.environ.copy()
-    env["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-    env["PYTHONPATH"] = backend_dir
-    
-    python_executable = sys.executable
-    
-    # Start server as a background process from the 'backend' directory
-    proc = subprocess.Popen(
-        [python_executable, "-m", "uvicorn", "app.main:app", "--port", "8001"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd=backend_dir,
-        env=env,
-        text=True
-    )
-    
-    # Wait up to 10 seconds for the server to spin up and warm up
-    server_ready = False
-    for i in range(10):
-        time.sleep(1)
-        try:
-            resp = requests.get("http://127.0.0.1:8001/api/v1/health", timeout=1)
-            if resp.status_code == 200:
-                server_ready = True
-                break
-        except requests.exceptions.RequestException:
-            pass
-            
-    if not server_ready:
-        print("Server failed to start in 10 seconds. Printing server logs:")
-        try:
-            stdout, stderr = proc.communicate(timeout=2)
-            print("STDOUT:")
-            print(stdout)
-            print("STDERR:")
-            print(stderr)
-        except Exception as e:
-            print("Failed to read server logs:", e)
-        sys.exit(1)
-        
-    try:
-        # Check health
-        print("Testing health check...")
-        resp = requests.get("http://127.0.0.1:8001/api/v1/health")
-        assert resp.status_code == 200, f"Health check failed: {resp.status_code}"
-        health_data = resp.json()
-        assert health_data["status"] == "ok"
-        assert health_data["model_ready"] is True
-        print("[PASS] Health check passed:", health_data)
+import pytest
+from PIL import Image
 
-        # Check model info
-        print("Testing model-info...")
-        resp = requests.get("http://127.0.0.1:8001/api/v1/model-info")
-        assert resp.status_code == 200, f"Model info failed: {resp.status_code}"
-        info = resp.json()
-        assert info["input_shape"] == [1, 1, 100, 200]
-        assert info["output_shape"] == [1, 6, 31]
-        print("[PASS] Model info passed:", info)
+API = "/api/v1"
 
-        # Test single prediction
-        print("Testing predict...")
-        with open(test_image_path, "rb") as f:
-            resp = requests.post("http://127.0.0.1:8001/api/v1/predict", files={"file": ("test-10.png", f, "image/png")})
-        assert resp.status_code == 200, f"Predict failed: {resp.status_code} {resp.text}"
-        pred_res = resp.json()
-        assert "prediction" in pred_res
-        assert "confidence" in pred_res
-        print("[PASS] Predict passed:", pred_res)
 
-        # Test validation error (invalid image bytes)
-        print("Testing predict with invalid image content...")
-        resp = requests.post(
-            "http://127.0.0.1:8001/api/v1/predict",
-            files={"file": ("test-10.png", b"not-an-image-file", "image/png")}
-        )
-        assert resp.status_code == 400, f"Expected 400 Bad Request, got: {resp.status_code}"
-        print("[PASS] Invalid image verification passed")
+def _png(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
 
-        # Test validation error (invalid content-type)
-        print("Testing predict with invalid MIME type...")
-        with open(test_image_path, "rb") as f:
-            resp = requests.post(
-                "http://127.0.0.1:8001/api/v1/predict",
-                files={"file": ("test-10.png", f, "text/plain")}
-            )
-        assert resp.status_code == 400, f"Expected 400, got: {resp.status_code}"
-        print("[PASS] Invalid MIME type verification passed")
 
-        # Test batch prediction limit (max 5)
-        print("Testing batch predict limit...")
-        files_list = [("files", ("test-10.png", open(test_image_path, "rb"), "image/png")) for _ in range(6)]
-        resp = requests.post("http://127.0.0.1:8001/api/v1/predict/batch", files=files_list)
-        assert resp.status_code == 413, f"Expected 413 Payload Too Large, got: {resp.status_code}"
-        print("[PASS] Batch limit enforcement passed")
+def test_health(client):
+    r = client.get(f"{API}/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok" and body["model_ready"] is True
 
-        # Test content length limits (BUG-001)
-        print("Testing content length limit...")
-        headers = {"Content-Length": str(6 * 1024 * 1024)}
-        resp = requests.post("http://127.0.0.1:8001/api/v1/predict", headers=headers, data=b"x" * (6 * 1024 * 1024))
-        assert resp.status_code == 413, f"Expected 413, got: {resp.status_code}"
-        print("[PASS] Content-Length middleware limit passed")
 
-        # Test rate limiting (BUG-008)
-        print("Testing rate limiting...")
-        triggered_429 = False
-        for i in range(15):  # Limiter: rate=2.0, capacity=5.0. 15 requests will exceed it.
-            with open(test_image_path, "rb") as f:
-                resp = requests.post(
-                    "http://127.0.0.1:8001/api/v1/predict",
-                    files={"file": ("test-10.png", f, "image/png")}
-                )
-            if resp.status_code == 429:
-                triggered_429 = True
-                print(f"Got 429 Too Many Requests at request #{i+1}")
-                break
-            time.sleep(0.05)
-        assert triggered_429, "Expected to trigger 429 Rate Limit Exceeded"
-        print("[PASS] Rate limiting verification passed")
-        
-        print("\nAll verification tests passed successfully!")
-    except Exception as e:
-        print(f"\n[FAIL] Test failed: {str(e)}")
-        sys.exit(1)
-    finally:
-        print("Stopping API server...")
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+def test_model_info(client):
+    info = client.get(f"{API}/model-info").json()
+    assert info["input_shape"] == [1, 1, 100, 200]
+    assert info["output_shape"] == [1, 6, 31]
+    assert 11_000_000 < info["parameters"] < 11_500_000
+    assert len(info["vocabulary"]) == 31
 
-if __name__ == "__main__":
-    main()
+
+def test_predict_sample(client, sample_png):
+    r = client.post(f"{API}/predict", files={"file": ("s.png", sample_png, "image/png")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["prediction"] == "7DUP98"
+    assert len(body["char_confs"]) == 6
+    # Label smoothing 0.1 trains each position toward ~90.3% softmax, so scores
+    # near 99% (as the README once showed) do not occur in practice.
+    assert 70 < body["confidence"] < 95
+    assert body["low_confidence"] is False
+
+
+def test_invalid_bytes_400(client):
+    r = client.post(f"{API}/predict", files={"file": ("x.png", b"not-an-image", "image/png")})
+    assert r.status_code == 400
+
+
+def test_non_image_type_400(client, sample_png):
+    r = client.post(f"{API}/predict", files={"file": ("x.txt", sample_png, "text/plain")})
+    assert r.status_code == 400
+
+
+def test_missing_part_content_type_is_not_500(client, sample_png):
+    body = (b'--X\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\n\r\n'
+            + sample_png + b"\r\n--X--\r\n")
+    r = client.post(f"{API}/predict", content=body,
+                    headers={"content-type": "multipart/form-data; boundary=X"})
+    assert r.status_code == 200, r.text
+    assert r.json()["prediction"] == "7DUP98"
+
+
+def test_decompression_bomb_rejected(client):
+    bomb = _png(Image.new("L", (12000, 12000), 0))  # ~140 KB file, 144 MP canvas
+    r = client.post(f"{API}/predict", files={"file": ("b.png", bomb, "image/png")})
+    assert r.status_code == 400
+    assert "pixels" in r.json()["detail"]
+
+
+def test_transparent_png_flattened_on_white(client, sample_png):
+    gray = Image.open(io.BytesIO(sample_png)).convert("L")
+    rgba = Image.new("RGBA", gray.size, (0, 0, 0, 0))
+    rgba.putalpha(Image.eval(gray, lambda p: 255 - p))  # dark ink on transparency
+    r = client.post(f"{API}/predict", files={"file": ("t.png", _png(rgba), "image/png")})
+    assert r.status_code == 200
+    assert r.json()["prediction"] == "7DUP98"
+
+
+def test_blank_image_flagged_low_confidence(client):
+    r = client.post(f"{API}/predict",
+                    files={"file": ("w.png", _png(Image.new("L", (200, 100), 255)), "image/png")})
+    assert r.status_code == 200
+    assert r.json()["low_confidence"] is True
+
+
+def test_aspect_ratio_warning(client):
+    r = client.post(f"{API}/predict",
+                    files={"file": ("sq.png", _png(Image.new("L", (300, 300), 255)), "image/png")})
+    assert r.status_code == 200
+    assert r.json()["warnings"]
+
+
+def test_batch_partial_failure(client, sample_png):
+    files = [("files", ("a.png", sample_png, "image/png")),
+             ("files", ("bad.png", b"junk", "image/png")),
+             ("files", ("c.png", sample_png, "image/png"))]
+    r = client.post(f"{API}/predict/batch", files=files)
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    assert [i["filename"] for i in items] == ["a.png", "bad.png", "c.png"]
+    assert items[0]["result"]["prediction"] == "7DUP98"
+    assert items[1]["result"] is None and items[1]["error"]
+    assert items[2]["result"]["prediction"] == "7DUP98"
+
+
+def test_batch_limit(client, sample_png):
+    files = [("files", (f"{i}.png", sample_png, "image/png")) for i in range(6)]
+    assert client.post(f"{API}/predict/batch", files=files).status_code == 413
+
+
+def test_content_length_limit(client):
+    r = client.post(f"{API}/predict", content=b"x" * (6 * 1024 * 1024),
+                    headers={"content-type": "multipart/form-data; boundary=X"})
+    assert r.status_code == 413
+
+
+def test_chunked_body_limit(client):
+    # No Content-Length: the streaming byte counter must still stop it.
+    def gen():
+        for _ in range(7):
+            yield b"x" * (1024 * 1024)
+
+    r = client.post(f"{API}/predict", content=gen(),
+                    headers={"content-type": "multipart/form-data; boundary=X"})
+    assert r.status_code == 413
+
+
+@pytest.fixture
+def no_refill(monkeypatch):
+    """Freeze token refill so rate-limit tests do not depend on request speed."""
+    from app.utils.rate_limiter import limiter
+
+    monkeypatch.setattr(limiter, "rate", 0.0)
+    return limiter
+
+
+def test_rate_limit(client, sample_png, no_refill):
+    files = {"file": ("s.png", sample_png, "image/png")}
+    codes = [client.post(f"{API}/predict", files=files).status_code for _ in range(7)]
+    assert codes == [200] * 5 + [429] * 2
+
+
+def test_rate_limit_rejects_before_reading_body(client, no_refill):
+    for _ in range(5):
+        no_refill.is_allowed("testclient")
+    # Larger than the body-size limit: a 429 (not 413) shows the body was never read.
+    r = client.post(f"{API}/predict", content=b"x" * (6 * 1024 * 1024),
+                    headers={"content-type": "multipart/form-data; boundary=X"})
+    assert r.status_code == 429
+    assert "retry-after" in r.headers
+
+
+def test_rate_limit_ignores_get(client, no_refill):
+    for _ in range(5):
+        no_refill.is_allowed("testclient")
+    assert client.get(f"{API}/health").status_code == 200
+
+
+def test_internal_errors_not_leaked(client, sample_png, monkeypatch):
+    from app.services import inference
+
+    def boom(_):
+        raise RuntimeError("secret internal detail")
+
+    monkeypatch.setattr(inference.inference_service, "predict_single", boom)
+    r = client.post(f"{API}/predict", files={"file": ("s.png", sample_png, "image/png")})
+    assert r.status_code == 500
+    assert "secret" not in r.text
+
+
+def test_cors_no_credentials(client):
+    r = client.options(f"{API}/predict", headers={
+        "Origin": "http://localhost:3000", "Access-Control-Request-Method": "POST"})
+    assert r.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert "access-control-allow-credentials" not in r.headers
+
+
+@pytest.mark.parametrize("hops,header,expected", [
+    (0, "6.6.6.6", "10.0.0.1"),                # header ignored without trusted proxies
+    (1, "1.2.3.4", "1.2.3.4"),
+    (1, "6.6.6.6, 1.2.3.4", "1.2.3.4"),        # forged left entry ignored
+    (2, "6.6.6.6, 1.2.3.4, 10.1.1.1", "1.2.3.4"),
+    (2, "1.2.3.4", "1.2.3.4"),                 # shorter chain than configured
+])
+def test_proxy_client_key(monkeypatch, hops, header, expected):
+    from app.utils import rate_limiter
+
+    monkeypatch.setattr(rate_limiter.settings, "FORWARDED_PROXY_HOPS", hops)
+    scope = {"type": "http", "headers": [(b"x-forwarded-for", header.encode())],
+             "client": ("10.0.0.1", 1)}
+    assert rate_limiter.client_key(scope) == expected
+
+
+def test_exif_rotated_jpeg_no_false_warning(client, sample_png):
+    gray = Image.open(io.BytesIO(sample_png)).convert("L")
+    exif = Image.Exif()
+    exif[0x0112] = 6  # stored portrait, displayed landscape
+    buf = io.BytesIO()
+    gray.rotate(90, expand=True).save(buf, "JPEG", quality=95, exif=exif.tobytes())
+    r = client.post(f"{API}/predict", files={"file": ("r.jpg", buf.getvalue(), "image/jpeg")})
+    assert r.status_code == 200
+    assert r.json()["prediction"] == "7DUP98"
+    assert r.json()["warnings"] == []
+
+
+def test_batch_without_files_is_422(client):
+    r = client.post(f"{API}/predict/batch", data={"x": "1"})
+    assert r.status_code == 422
+
+
+def test_limiter_evicts_idle_keys():
+    from app.utils.rate_limiter import TokenBucketLimiter
+
+    lim = TokenBucketLimiter(rate=1000.0, capacity=1.0, max_keys=10)
+    for i in range(100):
+        lim.is_allowed(f"ip{i}")
+    assert len(lim._buckets) <= 10

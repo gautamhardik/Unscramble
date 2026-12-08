@@ -1,4 +1,4 @@
-version: '3.8'
+name: unscramble
 
 services:
   backend:
@@ -7,22 +7,17 @@ services:
       dockerfile: Dockerfile.backend
     ports:
       - "8000:8000"
-    volumes:
-      - ./backend:/app/backend
     environment:
-      - MODEL_PATH=weights/final_resnet18_captcha.pth
-      - NUM_CHARS=31
-      
+      - CORS_ORIGINS=["http://localhost:3000"]
+
   frontend:
     build:
       context: .
       dockerfile: Dockerfile.frontend
+      args:
+        # Inlined at build time; the browser calls the backend directly.
+        NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
     ports:
       - "3000:3000"
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-    environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
     depends_on:
       - backend

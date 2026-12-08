@@ -1,77 +1,67 @@
 # Operational Hardening
 
-Security, reliability, and performance measures applied to the FastAPI backend, following the findings in [AUDIT.md](AUDIT.md).
+Security, reliability, and performance measures in the FastAPI backend. The issues behind them are listed in [AUDIT.md](AUDIT.md). Every measure below has a test in `backend/tests/test_api.py`.
 
 ---
 
-## 1. Denial-of-Service Protection
+## 1. Request size limits
 
-Two layers guard against memory exhaustion from oversized or malicious payloads:
+**`BodySizeLimitMiddleware` (`app/main.py`)**, a pure ASGI middleware that runs before the multipart parser:
 
-**Layer A — Boundary `Content-Length` check (middleware).**
-A custom HTTP middleware in `main.py` inspects incoming `POST` requests before the body is read. If `Content-Length` exceeds the configured limit (5MB for `/predict`, 25MB for `/predict/batch`), the request is rejected immediately with `413 Payload Too Large`.
+- Rejects a declared `Content-Length` over the limit with `413` before reading anything.
+- Counts body bytes as they arrive. Once the count passes the limit, it replies `413` and the app sees a client disconnect. Chunked uploads, or a wrong `Content-Length`, cannot get past it.
+- Limits: `MAX_FILE_SIZE_BYTES` + 16 KB multipart overhead for `/predict`, and that size × `MAX_BATCH_SIZE` for `/predict/batch`.
 
-**Layer B — Defensive streaming check (endpoint level).**
-If a client omits `Content-Length` or sends a spoofed value, the endpoint reads the file in bounded chunks and aborts once the cumulative size crosses the limit:
+An earlier version checked file size by reading `UploadFile` in chunks inside the endpoint. That never protected memory: Starlette has already parsed and spooled the whole body by the time the endpoint runs. The streaming counter has to sit in front of the parser.
 
-```python
-contents = b""
-chunk_size = 64 * 1024  # 64KB chunks
-total_read = 0
-while True:
-    chunk = await file.read(chunk_size)
-    if not chunk:
-        break
-    total_read += len(chunk)
-    if total_read > settings.MAX_FILE_SIZE_BYTES:
-        raise HTTPException(status_code=413, detail="File size exceeds limit")
-    contents += chunk
-```
+Within an accepted request, each file is still checked against `MAX_FILE_SIZE_BYTES`.
 
-This closes the gap that header-only checks leave open — slow-post attacks and unbounded streams are terminated mid-transfer rather than after full buffering.
+## 2. Image validation
 
----
+`app/services/preprocessing.py`:
 
-## 2. Event Loop Isolation
+- **Structure:** `PIL.Image.verify()` must succeed, otherwise `400`.
+- **Decompression bombs:** the decoded pixel count (from the header, before decoding) must be ≤ `MAX_IMAGE_PIXELS` (default 4 MP). A 140 KB PNG that declares 12000×12000 is rejected with `400` and never decoded. Pillow's own, looser bomb check is disabled so there is exactly one limit.
+- **Declared type:** a part with an explicit non-image `Content-Type` is rejected. A part with no `Content-Type` is accepted and validated by its bytes (it used to cause a `500`).
+- **Transparency:** images with an alpha channel are flattened onto white before grayscale conversion. OpenCV's grayscale decode drops alpha, which turned dark-on-transparent CAPTCHAs into garbage.
+- **Shape:** inputs whose aspect ratio differs from 200×100 by more than 25% are still processed, but the response carries a warning. EXIF orientation is taken into account, so a phone photo stored rotated is measured as it is displayed.
 
-FastAPI's async endpoints run on a single-threaded event loop; synchronous CPU-bound work on that loop blocks *all* concurrent request handling, not just the request performing the work.
+## 3. Event loop isolation and bounded concurrency
 
-**Fix:** both image preprocessing (`preprocess_image()`) and the PyTorch forward pass are wrapped in a helper (`_process()`) dispatched via `run_in_threadpool()`.
+Preprocessing and the forward pass run in `run_in_threadpool()`, so the event loop keeps accepting requests. The threadpool has about 40 workers, and each forward pass can use every torch thread. `InferenceService` therefore holds a semaphore of `MAX_CONCURRENT_INFERENCE` (default 2) slots, so the CPU is not oversubscribed. `TORCH_NUM_THREADS` can cap torch's intra-op threads.
 
-**Effect:** the event loop stays free to accept and parse new connections while inference happens on background worker threads — the server handles concurrent uploads instead of serializing them behind whichever request is currently on the GPU/CPU.
+## 4. Rate limiting
 
----
+`app/utils/rate_limiter.py`, a token bucket per client (`RATE_LIMIT_PER_SEC`=2, `RATE_LIMIT_BURST`=5) on `POST /api/v1/predict*`:
 
-## 3. Input Validation & MIME Security
+- **Runs before the body is read.** It is ASGI middleware, not a FastAPI dependency. FastAPI parses form bodies before running dependencies, so the earlier dependency-based limiter still accepted and parsed a throttled client's whole upload. A `429` now goes out at once with a `Retry-After` header.
+- **Proxy awareness:** with `FORWARDED_PROXY_HOPS=N` (the root `Dockerfile` sets 1 for Hugging Face Spaces), the client is the N-th `X-Forwarded-For` entry from the right: the address your outermost trusted proxy saw. Entries further left are supplied by the client and ignored. `0` (default) ignores the header entirely.
+- **Bounded memory:** at most 10,000 keys, evicted least-recently-used.
+- **Thread-safe:** guarded by a lock.
+- **Limitation:** state is per process. Several workers or replicas each have their own buckets; use a shared store (e.g. Redis) if you need one global limit.
 
-Trusting client-reported `content_type` is insecure — filenames and MIME headers are trivially spoofable.
+## 5. Error handling
 
-**Fix:** every uploaded buffer is validated with `PIL.Image.verify()`, which parses the actual image headers to confirm the file is structurally a valid image rather than an executable, archive, or corrupted payload.
+- Validation errors → `400` with a specific message.
+- Unexpected errors → `500` with `Internal error (request <id>)` only. The exception text goes to the server log, never to the client.
+- Batch requests return one entry per file: a bad file gets an `error` and the others still get results.
 
-**Exception mapping:** validation failures raise a `ValueError` inside the preprocessing pipeline, caught at the route level and converted to a logged `400 Bad Request` — never surfaced as an unhandled `500`.
+## 6. CORS
 
----
+Default origins are `["http://localhost:3000"]` and `allow_credentials=False` (the API uses no cookies). Wildcard origins are never combined with credentials. The bundled single-image deployment serves the UI from the same origin and needs no CORS at all.
 
-## 4. Rate Limiting
+## 7. Dependencies
 
-An in-memory token-bucket limiter protects prediction endpoints from GPU/CPU exhaustion:
+`pip-audit` and `npm audit` were clean on 2026-12-08 after upgrading Pillow 12.3.0 → 13.0.0 (42 advisories), torch 2.12.1 → 2.14.1, and Next.js 16.2.10 → 16.5.1. Re-run both before each release.
 
-- **Algorithm:** per-IP token bucket, replenished at a fixed rate (2 requests/sec) up to a burst cap of 5.
-- **Enforcement:** implemented as a FastAPI dependency (`rate_limit`), raising `429 Too Many Requests` once a client's bucket is depleted.
-- **Known limitation:** state is process-local — a multi-instance deployment needs a shared backing store (e.g. Redis) for the limiter to be effective across replicas. Flagged in [AUDIT.md](AUDIT.md).
+## 8. Startup and health
 
----
-
-## 5. Observability
-
-Hardened to support health monitoring and auditing in cloud environments (e.g. Kubernetes liveness/readiness probes):
-
-- **Health metrics:** `/health` actively checks model readiness and GPU availability rather than returning a static `200`.
-- **Service stats:** exposes model version, process uptime, and cumulative requests served.
-- **Structured logging:** every request logs HTTP status, end-to-end latency (including upload streaming), raw inference time, and the resulting prediction or error — tagged with a request ID for tracing.
+- Missing weights, or a Git LFS pointer file in place of the weights, stop startup with a clear message (fail fast).
+- `/health` returns `200` only after the warmup forward pass succeeds, and `503` otherwise.
+- `Dockerfile.backend` defines a Docker `HEALTHCHECK` on `/health`.
 
 ## Related Documentation
 
-- [Engineering Audit](AUDIT.md) — the review that identified each issue addressed here
-- [Architecture](ARCHITECTURE.md) — where these measures sit in the request lifecycle
-- [API Specification](API.md) — the error codes these protections surface to clients
+- [Engineering Audit](AUDIT.md): the reviews that identified each issue
+- [Architecture](ARCHITECTURE.md): where these measures sit in the request lifecycle
+- [API Specification](API.md): the error codes these protections return

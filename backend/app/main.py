@@ -76,6 +76,36 @@ class BodySizeLimitMiddleware:
                 raise
 
 
+class SecurityHeadersMiddleware:
+    """Add baseline security headers to every HTTP response.
+
+    No X-Frame-Options / frame-ancestors: Hugging Face Spaces shows the app inside
+    an iframe on huggingface.co, so blocking framing would break the live demo.
+    """
+
+    HEADERS = [
+        (b"x-content-type-options", b"nosniff"),
+        (b"referrer-policy", b"strict-origin-when-cross-origin"),
+    ]
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                existing = {k.lower() for k, _ in message.get("headers", [])}
+                extra = [(k, v) for k, v in self.HEADERS if k not in existing]
+                message = {**message, "headers": [*message.get("headers", []), *extra]}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 async def _send_json(send: Send, status: int, body: bytes) -> None:
     await send({
         "type": "http.response.start",
@@ -98,7 +128,8 @@ app = FastAPI(
     contact={"url": "https://github.com/gautamhardik/Unscramble"},
 )
 
-# Middleware order, outermost first: CORS -> rate limit -> body-size limit -> app.
+# Middleware order, outermost first:
+#   security headers -> CORS -> rate limit -> body-size limit -> app.
 # Both limits sit inside CORS so their 429/413 responses still carry CORS headers,
 # and the rate limit runs before any of the body is read.
 app.add_middleware(BodySizeLimitMiddleware)
@@ -113,6 +144,8 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+# Outermost, so even 413/429 rejections and CORS preflights carry the headers.
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(router, prefix=settings.API_V1_STR)
 

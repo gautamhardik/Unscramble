@@ -1,186 +1,192 @@
-import uuid
-import torch
 import time
-from typing import List
-from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
+import uuid
+
+import torch
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
-from ...schemas.predict import PredictionResult, BatchPredictionResult, ModelInfo
-from ...services.preprocessing import preprocess_image, preprocess_batch
-from ...services.inference import inference_service
+
 from ...core.config import settings
-from ...utils.rate_limiter import rate_limit
+from ...schemas.predict import (
+    BatchItemResult,
+    BatchPredictionResult,
+    ModelInfo,
+    PredictionResult,
+)
+from ...services.decoding import VOCAB
+from ...services.inference import inference_service
+from ...services.preprocessing import Preprocessed, preprocess_image
 
 START_TIME = time.time()
-REQUESTS_SERVED = 0
+# Per-process counter, only touched from the event loop thread.
+_served_total = 0
 
 router = APIRouter()
+
+
+def _count(n: int) -> None:
+    global _served_total
+    _served_total += n
+
+
+def _check_type(file: UploadFile) -> None:
+    # The declared type is only a hint (the real check is decoding the bytes), but
+    # an explicit non-image type is rejected early. A missing type is allowed.
+    if file.content_type and not file.content_type.startswith("image/"):
+        raise ValueError(f"File '{file.filename}' is not an image")
+
+
+async def _read_limited(file: UploadFile) -> bytes:
+    # The request body size is already capped by BodySizeLimitMiddleware; this is the
+    # per-file limit inside a multipart request.
+    data = await file.read(settings.MAX_FILE_SIZE_BYTES + 1)
+    if len(data) > settings.MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File {file.filename or ''} exceeds the "
+            f"{settings.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB limit",
+        )
+    return data
+
+
+def _require_ready() -> None:
+    if not inference_service.ready:
+        raise HTTPException(status_code=503, detail="Model is not ready")
+
 
 @router.get("/health", summary="Check API health")
 async def health_check():
     cuda_available = torch.cuda.is_available()
-    device_name = torch.cuda.get_device_name(0) if cuda_available else "CPU"
-    model_ready = False
-    try:
-        if inference_service.model is not None:
-            model_ready = True
-    except Exception:
-        pass
-
-    if not model_ready:
+    if not inference_service.ready:
         raise HTTPException(status_code=503, detail="Model is not ready")
-
-    uptime_seconds = time.time() - START_TIME
     return {
         "status": "ok",
         "version": settings.VERSION,
+        "model_version": settings.MODEL_VERSION,
         "device": str(inference_service.device),
         "cuda_available": cuda_available,
-        "cuda_device_name": device_name,
-        "model_ready": model_ready,
-        "model_version": "1.0",
-        "uptime": f"{uptime_seconds:.2f}s",
-        "requests_served": REQUESTS_SERVED
+        "model_ready": True,
+        "uptime": f"{time.time() - START_TIME:.2f}s",
+        "requests_served": _served_total,
     }
+
 
 @router.get("/model-info", response_model=ModelInfo, summary="Get model metadata")
 async def get_model_info():
     return ModelInfo(
-        version="1.0.0",
-        parameters="11.2M",
-        architecture="ResNet-18",
+        version=settings.MODEL_VERSION,
+        parameters=inference_service.num_parameters,
+        architecture="ResNet-18 (grayscale input, 6 per-position classifiers)",
         input_shape=[1, 1, settings.IMAGE_HEIGHT, settings.IMAGE_WIDTH],
-        output_shape=[1, 6, settings.NUM_CHARS]
+        output_shape=[1, settings.SEQ_LEN, settings.NUM_CHARS],
+        vocabulary="".join(VOCAB),
     )
 
-@router.post("/predict", response_model=PredictionResult, summary="Predict single CAPTCHA", dependencies=[Depends(rate_limit)])
+
+@router.post(
+    "/predict",
+    response_model=PredictionResult,
+    summary="Predict single CAPTCHA",
+)
 async def predict_single(file: UploadFile = File(...)):
+    _require_ready()
     req_id = str(uuid.uuid4())
-    logger.info(f"[{req_id}] Received single prediction request: {file.filename}")
-    
-    if not file.content_type.startswith("image/"):
-        logger.error(f"[{req_id}] Invalid file type: {file.content_type}")
-        raise HTTPException(status_code=400, detail="File must be an image")
-        
-    start_time = time.perf_counter()
+    start = time.perf_counter()
+    logger.info(f"[{req_id}] Single prediction request: {file.filename}")
     try:
-        # Streaming read check to enforce size limits defensively (mitigates bypassed/missing Content-Length)
-        contents = b""
-        chunk_size = 64 * 1024  # 64KB
-        total_read = 0
-        while True:
-            chunk = await file.read(chunk_size)
-            if not chunk:
-                break
-            total_read += len(chunk)
-            if total_read > settings.MAX_FILE_SIZE_BYTES:
-                logger.error(f"[{req_id}] File upload exceeds size limit of {settings.MAX_FILE_SIZE_BYTES} bytes during streaming")
-                raise HTTPException(
-                    status_code=413, 
-                    detail=f"File exceeds limit of {settings.MAX_FILE_SIZE_BYTES // (1024*1024)}MB"
-                )
-            contents += chunk
+        _check_type(file)
+        contents = await _read_limited(file)
 
-        def _process():
-            tensor = preprocess_image(contents)
-            return inference_service.predict_single(tensor)
-            
-        result = await run_in_threadpool(_process)
-        
-        # Track metric
-        global REQUESTS_SERVED
-        REQUESTS_SERVED += 1
-        
-        latency = (time.perf_counter() - start_time) * 1000.0
-        logger.info(
-            f"[{req_id}] Status: 200 OK | Latency: {latency:.2f}ms (Inference: {result['processing_ms']:.2f}ms) | "
-            f"Prediction: {result['prediction']} ({result['confidence']:.2f}%)"
-        )
-        return PredictionResult(
-            request_id=req_id,
-            **result
-        )
-    except HTTPException as e:
-        raise e
+        def _process() -> tuple[dict, Preprocessed]:
+            pre = preprocess_image(contents)
+            return inference_service.predict_single(pre.tensor), pre
+
+        result, pre = await run_in_threadpool(_process)
+    except HTTPException:
+        raise
     except ValueError as e:
-        latency = (time.perf_counter() - start_time) * 1000.0
-        logger.warning(f"[{req_id}] Status: 400 Bad Request | Latency: {latency:.2f}ms | Validation error: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
+        logger.warning(f"[{req_id}] 400 | {e}")
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
-        latency = (time.perf_counter() - start_time) * 1000.0
-        logger.exception(f"[{req_id}] Status: 500 Internal Server Error | Latency: {latency:.2f}ms | Error processing image")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception(f"[{req_id}] 500 | error processing image")
+        raise HTTPException(status_code=500, detail=f"Internal error (request {req_id})") from e
 
-@router.post("/predict/batch", response_model=BatchPredictionResult, summary="Predict batch of CAPTCHAs", dependencies=[Depends(rate_limit)])
-async def predict_batch(files: List[UploadFile] = File(...)):
+    _count(1)
+    latency = (time.perf_counter() - start) * 1000.0
+    logger.info(
+        f"[{req_id}] 200 | {latency:.1f}ms (inference {result['processing_ms']:.1f}ms) | "
+        f"{result['prediction']} ({result['confidence']:.1f}%)"
+    )
+    return PredictionResult(request_id=req_id, warnings=pre.warnings, **result)
+
+
+@router.post(
+    "/predict/batch",
+    response_model=BatchPredictionResult,
+    summary="Predict a batch of CAPTCHAs (per-file results and errors)",
+)
+async def predict_batch(files: list[UploadFile] = File(...)):
+    _require_ready()
     req_id = str(uuid.uuid4())
-    logger.info(f"[{req_id}] Received batch prediction request for {len(files)} files")
-    
-    if not files:
-        raise HTTPException(status_code=400, detail="No files uploaded")
-        
+    start = time.perf_counter()
     if len(files) > settings.MAX_BATCH_SIZE:
-        logger.error(f"[{req_id}] Batch size {len(files)} exceeds limit {settings.MAX_BATCH_SIZE}")
-        raise HTTPException(status_code=413, detail=f"Maximum batch size is {settings.MAX_BATCH_SIZE}")
-    
-    start_time = time.perf_counter()
+        raise HTTPException(
+            status_code=413, detail=f"Maximum batch size is {settings.MAX_BATCH_SIZE}"
+        )
+    logger.info(f"[{req_id}] Batch prediction request for {len(files)} files")
+
+    raw: list[bytes | None] = []
+    errors: list[str | None] = []
+    for f in files:
+        try:
+            _check_type(f)
+            raw.append(await _read_limited(f))
+            errors.append(None)
+        except (ValueError, HTTPException) as e:
+            raw.append(None)
+            errors.append(e.detail if isinstance(e, HTTPException) else str(e))
+
+    def _process():
+        pres: list[Preprocessed | None] = []
+        for i, data in enumerate(raw):
+            if data is None:
+                pres.append(None)
+                continue
+            try:
+                pres.append(preprocess_image(data))
+            except ValueError as e:
+                pres.append(None)
+                errors[i] = str(e)
+        valid = [p for p in pres if p is not None]
+        if not valid:
+            return pres, [], 0.0
+        results, total = inference_service.predict_batch(
+            torch.cat([p.tensor for p in valid], dim=0)
+        )
+        return pres, results, total
+
     try:
-        images_bytes = []
-        chunk_size = 64 * 1024  # 64KB
-        
-        for file in files:
-            if not file.content_type.startswith("image/"):
-                logger.error(f"[{req_id}] Invalid file type in batch: {file.filename}")
-                raise HTTPException(status_code=400, detail=f"File {file.filename} is not an image")
-            
-            # Streaming check for each file to defend against omitted/lying Content-Length
-            file_contents = b""
-            total_read = 0
-            while True:
-                chunk = await file.read(chunk_size)
-                if not chunk:
-                    break
-                total_read += len(chunk)
-                if total_read > settings.MAX_FILE_SIZE_BYTES:
-                    logger.error(f"[{req_id}] File {file.filename} exceeds size limit of {settings.MAX_FILE_SIZE_BYTES} bytes")
-                    raise HTTPException(
-                        status_code=413, 
-                        detail=f"File {file.filename} exceeds limit of {settings.MAX_FILE_SIZE_BYTES // (1024*1024)}MB"
-                    )
-                file_contents += chunk
-            images_bytes.append(file_contents)
-            
-        def _process_batch():
-            tensor = preprocess_batch(images_bytes)
-            return inference_service.predict_batch(tensor)
-            
-        results, total_time = await run_in_threadpool(_process_batch)
-        
-        preds = []
-        for res in results:
-            preds.append(PredictionResult(request_id=req_id, **res))
-            
-        # Track metrics
-        global REQUESTS_SERVED
-        REQUESTS_SERVED += len(files)
-        
-        latency = (time.perf_counter() - start_time) * 1000.0
-        logger.info(
-            f"[{req_id}] Status: 200 OK | Latency: {latency:.2f}ms (Batch Inference: {total_time:.2f}ms) | "
-            f"Predictions: {[r['prediction'] for r in results]}"
-        )
-        return BatchPredictionResult(
-            request_id=req_id,
-            predictions=preds,
-            total_processing_ms=total_time
-        )
-    except HTTPException as e:
-        raise e
-    except ValueError as e:
-        latency = (time.perf_counter() - start_time) * 1000.0
-        logger.warning(f"[{req_id}] Status: 400 Bad Request | Latency: {latency:.2f}ms | Validation error: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
+        pres, results, total_ms = await run_in_threadpool(_process)
     except Exception as e:
-        latency = (time.perf_counter() - start_time) * 1000.0
-        logger.exception(f"[{req_id}] Status: 500 Internal Server Error | Latency: {latency:.2f}ms | Error processing batch")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception(f"[{req_id}] 500 | error processing batch")
+        raise HTTPException(status_code=500, detail=f"Internal error (request {req_id})") from e
+
+    items: list[BatchItemResult] = []
+    it = iter(results)
+    for f, pre, err in zip(files, pres, errors, strict=True):
+        if pre is None:
+            items.append(BatchItemResult(filename=f.filename, error=err))
+        else:
+            res = next(it)
+            items.append(BatchItemResult(
+                filename=f.filename,
+                result=PredictionResult(request_id=req_id, warnings=pre.warnings, **res),
+            ))
+
+    _count(len(results))
+    latency = (time.perf_counter() - start) * 1000.0
+    logger.info(
+        f"[{req_id}] 200 | {latency:.1f}ms (batch inference {total_ms:.1f}ms) | "
+        f"{len(results)} ok, {len(items) - len(results)} failed"
+    )
+    return BatchPredictionResult(request_id=req_id, items=items, total_processing_ms=total_ms)

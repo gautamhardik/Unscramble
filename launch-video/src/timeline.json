@@ -1,0 +1,55 @@
+{
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "total": 1335,
+  "scenes": {
+    "hook": {
+      "from": 0,
+      "duration": 120
+    },
+    "problem": {
+      "from": 120,
+      "duration": 120
+    },
+    "hero": {
+      "from": 240,
+      "duration": 225
+    },
+    "single": {
+      "from": 465,
+      "duration": 165
+    },
+    "batch": {
+      "from": 630,
+      "duration": 255
+    },
+    "stats": {
+      "from": 885,
+      "duration": 135
+    },
+    "how": {
+      "from": 1020,
+      "duration": 150
+    },
+    "outro": {
+      "from": 1170,
+      "duration": 165
+    }
+  },
+  "wipes": [
+    120,
+    885,
+    1170
+  ],
+  "tiles": {
+    "landAt": 16,
+    "stagger": 3,
+    "straightenAt": 60
+  },
+  "stats": {
+    "countFrom": 14,
+    "countFrames": 40,
+    "stagger": 6
+  }
+}

@@ -90,6 +90,19 @@ Unscramble's decoupled architecture supports independent deployment of frontend 
 
 The live demo runs the full stack as a single Docker image (root `Dockerfile`) on **Hugging Face Spaces**: FastAPI serves both the API and the static frontend on port 7860, runs as a non-root user, and sets `FORWARDED_PROXY_HOPS=1` because Spaces sits behind a proxy. See [`huggingface.co/spaces/Hardik-25/Unscramble`](https://huggingface.co/spaces/Hardik-25/Unscramble).
 
+**Updating the Space.** The Space is a separate repository holding a copy of this one. Two things differ from a plain `git push`:
+
+- The Space's `README.md` must start with its YAML config block (`sdk: docker`, `app_port: 7860`, title, emoji). This repository's README does not have it, so add it to the copy you upload.
+- Hugging Face now requires a paid plan to *create* Docker Spaces on free accounts. Existing Spaces still update and rebuild on the free CPU tier, but `hf upload` fails with `402 Payment Required` because it calls the create endpoint first. `huggingface_hub.upload_folder` does not, and works.
+
+```bash
+hf auth login                                        # once, with a write token
+git -c core.autocrlf=false worktree add --detach ../space-export master   # LF line endings, real LFS files
+# prepend the YAML block to ../space-export/README.md, then:
+python -c "from huggingface_hub import upload_folder; upload_folder(repo_id='Hardik-25/Unscramble', repo_type='space', folder_path='../space-export', ignore_patterns=['.git/*', '.git'], delete_patterns=['*'])"
+git worktree remove --force ../space-export
+```
+
 ### Alternative topologies
 
 | Component | Recommended | Alternative |

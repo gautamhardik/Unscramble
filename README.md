@@ -27,11 +27,10 @@ A deep-learning OCR model, shipped as a hardened FastAPI service and a Next.js w
 
 ## Demo
 
-<p align="center">
-  <a href="assets/launch-video.mp4"><img src="assets/launch-preview.gif" alt="Launch video preview: scrambled CAPTCHA letters lock into the Unscramble tile wordmark, then the headline appears" width="760"></a>
-  <br>
-  <a href="assets/launch-video.mp4"><b>▶ Watch the 45-second launch video</b></a>: the problem, a live decode of one and five CAPTCHAs, the numbers and how it works
-</p>
+
+
+https://github.com/user-attachments/assets/679e921c-1a4e-4ab5-9fe7-56b227d35c1e
+
 
 <p align="center"><img src="assets/ui-results.jpg" alt="Three CAPTCHAs decoded in one batch: 7DUP98, P2T5VA and PUBDCD, each with a confidence bar and per-character bars" width="860"></p>
 

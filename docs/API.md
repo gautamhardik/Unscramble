@@ -1,6 +1,6 @@
 # API Specification
 
-REST API exposed by the VisionSeq backend. Interactive Swagger documentation is auto-generated at `/docs` on any running instance.
+REST API exposed by the Unscramble backend. Interactive Swagger documentation is auto-generated at `/docs` on any running instance.
 
 **Live instance:** [huggingface.co/spaces/Hardik-25/VisionSeq](https://huggingface.co/spaces/Hardik-25/VisionSeq)
 
@@ -29,7 +29,7 @@ Root endpoint. Returns a welcome message and links to further documentation.
 **Response `200 OK`**
 ```json
 {
-  "message": "Welcome to CAPTCHA OCR API",
+  "message": "Welcome to Unscramble API",
   "docs_url": "/docs",
   "health_check": "/api/v1/health"
 }
@@ -46,11 +46,10 @@ Liveness/readiness probe. Reports model status, hardware capabilities, and servi
 {
   "status": "ok",
   "version": "1.0.0",
-  "device": "cuda",
-  "cuda_available": true,
-  "cuda_device_name": "NVIDIA GeForce RTX 4090",
+  "model_version": "1.0.0",
+  "device": "cpu",
+  "cuda_available": false,
   "model_ready": true,
-  "model_version": "1.0",
   "uptime": "145.20s",
   "requests_served": 12
 }
@@ -60,7 +59,7 @@ Liveness/readiness probe. Reports model status, hardware capabilities, and servi
 
 | Status | Cause |
 |---|---|
-| `503 Service Unavailable` | Model is not ready or failed to load |
+| `503 Service Unavailable` | Model warmup did not succeed |
 
 ---
 
@@ -72,10 +71,11 @@ Returns metadata describing the loaded model.
 ```json
 {
   "version": "1.0.0",
-  "parameters": "11.2M",
-  "architecture": "ResNet-18",
+  "parameters": 11186143,
+  "architecture": "ResNet-18 (grayscale input, 6 per-position classifiers)",
   "input_shape": [1, 1, 100, 200],
-  "output_shape": [1, 6, 31]
+  "output_shape": [1, 6, 31],
+  "vocabulary": "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 }
 ```
 
@@ -94,7 +94,7 @@ Content-Type: multipart/form-data
 
 | Field | Type | Constraints |
 |---|---|---|
-| `file` | binary | `image/png` or `image/jpeg`, max **5MB** |
+| `file` | binary | Any image format PIL and OpenCV can decode (PNG, JPEG, ...), max **5MB**, max **4 MP** decoded |
 
 **Response `200 OK`**
 ```json
@@ -103,7 +103,9 @@ Content-Type: multipart/form-data
   "prediction": "7DUP98",
   "confidence": 87.47,
   "char_confs": [84.63, 89.46, 77.37, 88.03, 94.42, 90.89],
-  "processing_ms": 172.59
+  "processing_ms": 21.8,
+  "low_confidence": false,
+  "warnings": []
 }
 ```
 
@@ -111,15 +113,16 @@ Content-Type: multipart/form-data
 
 | Status | Cause |
 |---|---|
-| `400 Bad Request` | File is not a valid image |
-| `413 Payload Too Large` | File exceeds the 5MB limit |
+| `400 Bad Request` | Not a valid image, non-image `Content-Type`, or more than `MAX_IMAGE_PIXELS` pixels |
+| `413 Payload Too Large` | File or request body exceeds the size limit |
 | `429 Too Many Requests` | Rate limit exceeded |
+| `503 Service Unavailable` | Model not ready |
 
 ---
 
 ### `POST /api/v1/predict/batch`
 
-Predicts character sequences for up to 5 CAPTCHA images in a single batched run.
+Predicts character sequences for up to 5 CAPTCHA images in a single batched run. Each file gets its own result or error: one bad file does not fail the batch.
 
 **Headers**
 ```
@@ -136,16 +139,27 @@ Content-Type: multipart/form-data
 ```json
 {
   "request_id": "c092e7dc-0740-4c8d-9ed5-f9aeab5f3b39",
-  "predictions": [
+  "items": [
     {
-      "request_id": "c092e7dc-0740-4c8d-9ed5-f9aeab5f3b39",
-      "prediction": "7DUP98",
-      "confidence": 87.47,
-      "char_confs": [84.63, 89.46, 77.37, 88.03, 94.42, 90.89],
-      "processing_ms": 34.51
+      "filename": "a.png",
+      "result": {
+        "request_id": "c092e7dc-0740-4c8d-9ed5-f9aeab5f3b39",
+        "prediction": "7DUP98",
+        "confidence": 87.47,
+        "char_confs": [84.63, 89.46, 77.37, 88.03, 94.42, 90.89],
+        "processing_ms": 17.2,
+        "low_confidence": false,
+        "warnings": []
+      },
+      "error": null
+    },
+    {
+      "filename": "broken.png",
+      "result": null,
+      "error": "Invalid or corrupted image file structure."
     }
   ],
-  "total_processing_ms": 172.59
+  "total_processing_ms": 34.4
 }
 ```
 
@@ -153,7 +167,7 @@ Content-Type: multipart/form-data
 
 | Status | Cause |
 |---|---|
-| `400 Bad Request` | Missing files, or an invalid image format present |
+| `400 Bad Request` | No files uploaded |
 | `413 Payload Too Large` | More than 5 files, or a file exceeds the size limit |
 | `429 Too Many Requests` | Rate limit exceeded |
 
@@ -167,11 +181,13 @@ Content-Type: multipart/form-data
 | `prediction` | string | Decoded 6-character sequence |
 | `confidence` | float | Overall confidence (%), averaged across the 6 positions |
 | `char_confs` | float[6] | Per-position confidence (%), in sequence order |
-| `processing_ms` | float | Server-side processing time, from validated upload to decoded output |
+| `processing_ms` | float | Forward-pass time for this image (in a batch: batch time divided by images) |
+| `low_confidence` | bool | `confidence` below `LOW_CONFIDENCE_THRESHOLD` (default 60). Label smoothing during training means a confident read is ~85-92%, not ~100% |
+| `warnings` | string[] | Non-fatal issues, e.g. an aspect ratio far from 200×100 |
 
 ## Rate Limiting
 
-Requests are limited per-IP via a token-bucket algorithm: **2 requests/second**, burst capacity of **5**. Exceeding this returns `429 Too Many Requests`. See [HARDENING.md](HARDENING.md#4-rate-limiting) for implementation details.
+Requests are limited per client via a token-bucket algorithm: **2 requests/second**, burst capacity of **5** (configurable). Behind reverse proxies you control, set `FORWARDED_PROXY_HOPS` to their number so clients are told apart by `X-Forwarded-For`. A `429` carries a `Retry-After` header, and it is returned before the request body is read. Exceeding this returns `429 Too Many Requests`. See [HARDENING.md](HARDENING.md#4-rate-limiting) for implementation details.
 
 ## Related Documentation
 

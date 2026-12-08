@@ -1,6 +1,7 @@
 import torch.nn as nn
 from torchvision import models
 
+
 class ResNetCaptcha(nn.Module):
     """Modified ResNet-18 for grayscale 6-character CAPTCHA recognition."""
     def __init__(self, num_chars: int, seq_len: int = 6) -> None:

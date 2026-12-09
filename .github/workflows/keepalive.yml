@@ -1,0 +1,21 @@
+name: Keep Space awake
+
+# Free Hugging Face Spaces sleep after a period with no traffic. This pings the
+# live Space every 4 hours. The health endpoint only answers 200 once the model
+# is loaded, so a passing run means the Space is up and ready.
+on:
+  schedule:
+    - cron: "43 */4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Health check (waits for a cold start)
+        run: |
+          curl -fsS --retry 10 --retry-delay 20 --retry-all-errors --max-time 120 \
+            https://hardik-25-unscramble.hf.space/api/v1/health

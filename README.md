@@ -144,7 +144,7 @@ docker compose up --build
 | API | http://localhost:8000 |
 | Swagger UI | http://localhost:8000/docs |
 
-Sample images to try are in [`test_images/`](test_images).
+Sample images to try are in [`test_images/`](test_images). Their correct text, checked by eye, is in [`test_images/labels.csv`](test_images/labels.csv); the model reads all 40 correctly (`backend/tests/test_labelled_samples.py`). These are 40 hand-picked images, so this is a sanity check, not an accuracy benchmark.
 
 **Without Docker**
 

@@ -50,14 +50,10 @@ def test_non_image_type_400(client, sample_png):
 
 
 def test_missing_part_content_type_is_not_500(client, sample_png):
-    body = (
-        b'--X\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\n\r\n'
-        + sample_png
-        + b"\r\n--X--\r\n"
-    )
-    r = client.post(
-        f"{API}/predict", content=body, headers={"content-type": "multipart/form-data; boundary=X"}
-    )
+    body = (b'--X\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\n\r\n'
+            + sample_png + b"\r\n--X--\r\n")
+    r = client.post(f"{API}/predict", content=body,
+                    headers={"content-type": "multipart/form-data; boundary=X"})
     assert r.status_code == 200, r.text
     assert r.json()["prediction"] == "7DUP98"
 
@@ -79,29 +75,23 @@ def test_transparent_png_flattened_on_white(client, sample_png):
 
 
 def test_blank_image_flagged_low_confidence(client):
-    r = client.post(
-        f"{API}/predict",
-        files={"file": ("w.png", _png(Image.new("L", (200, 100), 255)), "image/png")},
-    )
+    r = client.post(f"{API}/predict",
+                    files={"file": ("w.png", _png(Image.new("L", (200, 100), 255)), "image/png")})
     assert r.status_code == 200
     assert r.json()["low_confidence"] is True
 
 
 def test_aspect_ratio_warning(client):
-    r = client.post(
-        f"{API}/predict",
-        files={"file": ("sq.png", _png(Image.new("L", (300, 300), 255)), "image/png")},
-    )
+    r = client.post(f"{API}/predict",
+                    files={"file": ("sq.png", _png(Image.new("L", (300, 300), 255)), "image/png")})
     assert r.status_code == 200
     assert r.json()["warnings"]
 
 
 def test_batch_partial_failure(client, sample_png):
-    files = [
-        ("files", ("a.png", sample_png, "image/png")),
-        ("files", ("bad.png", b"junk", "image/png")),
-        ("files", ("c.png", sample_png, "image/png")),
-    ]
+    files = [("files", ("a.png", sample_png, "image/png")),
+             ("files", ("bad.png", b"junk", "image/png")),
+             ("files", ("c.png", sample_png, "image/png"))]
     r = client.post(f"{API}/predict/batch", files=files)
     assert r.status_code == 200, r.text
     items = r.json()["items"]
@@ -117,11 +107,8 @@ def test_batch_limit(client, sample_png):
 
 
 def test_content_length_limit(client):
-    r = client.post(
-        f"{API}/predict",
-        content=b"x" * (6 * 1024 * 1024),
-        headers={"content-type": "multipart/form-data; boundary=X"},
-    )
+    r = client.post(f"{API}/predict", content=b"x" * (6 * 1024 * 1024),
+                    headers={"content-type": "multipart/form-data; boundary=X"})
     assert r.status_code == 413
 
 
@@ -131,9 +118,8 @@ def test_chunked_body_limit(client):
         for _ in range(7):
             yield b"x" * (1024 * 1024)
 
-    r = client.post(
-        f"{API}/predict", content=gen(), headers={"content-type": "multipart/form-data; boundary=X"}
-    )
+    r = client.post(f"{API}/predict", content=gen(),
+                    headers={"content-type": "multipart/form-data; boundary=X"})
     assert r.status_code == 413
 
 
@@ -156,11 +142,8 @@ def test_rate_limit_rejects_before_reading_body(client, no_refill):
     for _ in range(5):
         no_refill.is_allowed("testclient")
     # Larger than the body-size limit: a 429 (not 413) shows the body was never read.
-    r = client.post(
-        f"{API}/predict",
-        content=b"x" * (6 * 1024 * 1024),
-        headers={"content-type": "multipart/form-data; boundary=X"},
-    )
+    r = client.post(f"{API}/predict", content=b"x" * (6 * 1024 * 1024),
+                    headers={"content-type": "multipart/form-data; boundary=X"})
     assert r.status_code == 429
     assert "retry-after" in r.headers
 
@@ -184,33 +167,25 @@ def test_internal_errors_not_leaked(client, sample_png, monkeypatch):
 
 
 def test_cors_no_credentials(client):
-    r = client.options(
-        f"{API}/predict",
-        headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "POST"},
-    )
+    r = client.options(f"{API}/predict", headers={
+        "Origin": "http://localhost:3000", "Access-Control-Request-Method": "POST"})
     assert r.headers.get("access-control-allow-origin") == "http://localhost:3000"
     assert "access-control-allow-credentials" not in r.headers
 
 
-@pytest.mark.parametrize(
-    "hops,header,expected",
-    [
-        (0, "6.6.6.6", "10.0.0.1"),  # header ignored without trusted proxies
-        (1, "1.2.3.4", "1.2.3.4"),
-        (1, "6.6.6.6, 1.2.3.4", "1.2.3.4"),  # forged left entry ignored
-        (2, "6.6.6.6, 1.2.3.4, 10.1.1.1", "1.2.3.4"),
-        (2, "1.2.3.4", "1.2.3.4"),  # shorter chain than configured
-    ],
-)
+@pytest.mark.parametrize("hops,header,expected", [
+    (0, "6.6.6.6", "10.0.0.1"),                # header ignored without trusted proxies
+    (1, "1.2.3.4", "1.2.3.4"),
+    (1, "6.6.6.6, 1.2.3.4", "1.2.3.4"),        # forged left entry ignored
+    (2, "6.6.6.6, 1.2.3.4, 10.1.1.1", "1.2.3.4"),
+    (2, "1.2.3.4", "1.2.3.4"),                 # shorter chain than configured
+])
 def test_proxy_client_key(monkeypatch, hops, header, expected):
     from app.utils import rate_limiter
 
     monkeypatch.setattr(rate_limiter.settings, "FORWARDED_PROXY_HOPS", hops)
-    scope = {
-        "type": "http",
-        "headers": [(b"x-forwarded-for", header.encode())],
-        "client": ("10.0.0.1", 1),
-    }
+    scope = {"type": "http", "headers": [(b"x-forwarded-for", header.encode())],
+             "client": ("10.0.0.1", 1)}
     assert rate_limiter.client_key(scope) == expected
 
 
@@ -242,9 +217,8 @@ def test_limiter_evicts_idle_keys():
 
 def test_security_headers_on_every_response(client, sample_png, no_refill):
     ok = client.get(f"{API}/health")
-    too_big = client.post(
-        f"{API}/predict", content=b"x", headers={"content-length": str(50 * 1024 * 1024)}
-    )
+    too_big = client.post(f"{API}/predict", content=b"x",
+                          headers={"content-length": str(50 * 1024 * 1024)})
     files = {"file": ("a.png", sample_png, "image/png")}
     for _ in range(6):  # bucket holds 5; the 6th (or earlier, if the 413 used a token) is 429
         limited = client.post(f"{API}/predict", files=files)
